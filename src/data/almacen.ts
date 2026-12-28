@@ -259,10 +259,20 @@ async function cargar(): Promise<{ indice: Indice; detalles: Detalles }> {
             db.collection('entidades').get(),
             db.collection('brechas').get(),
           ])
-          if (entSnap.empty || breSnap.empty) {
+          const entIds = new Set(entSnap.docs.map((d) => d.id))
+          const breIds = new Set(breSnap.docs.map((d) => d.id))
+          const faltanEnt = empresasEstaticas.filter((e) => !entIds.has(e.id))
+          const faltanBre = brechasEstaticas
+            .map((b, idx) => ({ b, idx }))
+            .filter(({ b }) => !breIds.has(b.slug))
+
+          let entDocs = entSnap.docs
+          let breDocs = breSnap.docs
+
+          if (faltanEnt.length > 0 || faltanBre.length > 0) {
             try {
               const batch = db.batch()
-              for (const e of empresasEstaticas) {
+              for (const e of faltanEnt) {
                 batch.set(db.collection('entidades').doc(e.id), {
                   id: e.id,
                   nombre: e.nombre,
@@ -273,7 +283,7 @@ async function cargar(): Promise<{ indice: Indice; detalles: Detalles }> {
                   privacidad: e.privacidad ?? null,
                 })
               }
-              for (const [idx, b] of brechasEstaticas.entries()) {
+              for (const { b, idx } of faltanBre) {
                 batch.set(db.collection('brechas').doc(b.slug), {
                   slug: b.slug,
                   orden: idx,
@@ -300,12 +310,18 @@ async function cargar(): Promise<{ indice: Indice; detalles: Detalles }> {
                 })
               }
               await batch.commit()
+              const [entFresh, breFresh] = await Promise.all([
+                db.collection('entidades').get(),
+                db.collection('brechas').get(),
+              ])
+              entDocs = entFresh.docs
+              breDocs = breFresh.docs
             } catch (seedErr) {
-              console.warn('Firestore auto-seed skipped:', seedErr instanceof Error ? seedErr.message : seedErr)
+              console.warn('Firestore auto-sync skipped:', seedErr instanceof Error ? seedErr.message : seedErr)
             }
           }
-          if (!entSnap.empty && !breSnap.empty) {
-            const entidadesLista: Entidad[] = entSnap.docs.map((doc) => {
+          if (entDocs.length > 0 && breDocs.length > 0) {
+            const entidadesLista: Entidad[] = entDocs.map((doc) => {
               const d = doc.data()
               return {
                 id: String(d.id ?? doc.id),
@@ -316,7 +332,7 @@ async function cargar(): Promise<{ indice: Indice; detalles: Detalles }> {
                 participacion_publica: d.participacion_publica ? String(d.participacion_publica) : null,
               }
             })
-            const brechasLista = breSnap.docs.map((doc) => {
+            const brechasLista = breDocs.map((doc) => {
               const d = doc.data()
               const rawFuentes = Array.isArray(d.fuentes) ? d.fuentes : []
               const fuentes: [string, string][] = rawFuentes.map((f: any) =>
