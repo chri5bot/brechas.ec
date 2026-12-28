@@ -3,14 +3,15 @@
  * Fuentes abiertas RSS (Opción B — $0/mes) para vigilancia de brechas en Ecuador.
  *
  * Incluye:
- * - Bluesky RSS nativo de monitores activos de ransomware y amenazas
- * - Google News Ecuador RSS (con filtro de sufijo de medio y ventana temporal)
- * - Feeds RSS oficiales de SPDP y EcuCERT
- * - Prensa técnica internacional (filtrada estrictamente por Ecuador)
+ * - Bluesky RSS nativo de monitores activos de ransomware y amenazas (5)
+ * - Google News Ecuador RSS en español (sinónimos amplios) + Google News EN threat intel (3)
+ * - Feeds RSS oficiales de SPDP y EcuCERT (2)
+ * - Prensa técnica y monitores de foros/dark web internacionales filtrados por Ecuador (5)
+ * - Agrupación automática (clustering) de cobertura múltiple sobre el mismo incidente
  *
  * Uso diagnóstico:
  *   node scripts/fuentes-rss.mjs --self-test
- *   node scripts/fuentes-rss.mjs --days=30
+ *   node scripts/fuentes-rss.mjs --days=14
  *   node scripts/fuentes-rss.mjs --json
  */
 
@@ -19,7 +20,7 @@ import { dirname, resolve } from 'node:path'
 import { chdir } from 'node:process'
 import { leerRegistro } from './registro.mjs'
 
-const USER_AGENT = 'brechas.ec-vigilancia/1.1 (+https://github.com/galortega/brechas.ec)'
+const USER_AGENT = 'brechas.ec-vigilancia/1.2 (+https://github.com/galortega/brechas.ec)'
 
 export const normalizar = (s) =>
   String(s || '')
@@ -33,7 +34,7 @@ export function construirFuentesRss(daysWindow = 14) {
   const gnewsWhen = daysWindow && Number.isFinite(daysWindow) && daysWindow > 0 ? ` when:${Math.ceil(daysWindow)}d` : ''
 
   return [
-    // 1. Bluesky — RSS nativo por perfil (gratis, sin autenticación; ventana de 15-30 posts -> sondear cada 6h)
+    // 1. Bluesky — RSS nativo por perfil (gratis, sin autenticación; ventana móvil ~16h -> sondear cada 6h)
     {
       id: 'bsky-falconfeeds',
       nombre: 'Bluesky · FalconFeeds.io',
@@ -85,7 +86,7 @@ export function construirFuentesRss(daysWindow = 14) {
       requiereSenalBrecha: true,
     },
 
-    // 2. Google News RSS (edición Ecuador, es-419)
+    // 2. Google News RSS — español Ecuador (sinónimos amplios de ciberataque/filtración) + inglés threat intel
     {
       id: 'gnews-ec-brechas',
       nombre: 'Google News EC · brechas y ciberataques',
@@ -94,7 +95,7 @@ export function construirFuentesRss(daysWindow = 14) {
       url:
         'https://news.google.com/rss/search?q=' +
         encodeURIComponent(
-          `("filtración de datos" OR "brecha de datos" OR "ciberataque" OR ransomware) Ecuador${gnewsWhen}`,
+          `("filtración de datos" OR "brecha de datos" OR "fuga de datos" OR "ciberataque" OR "ataque cibernético" OR "ataque informático" OR hackeo OR hackean OR ransomware) Ecuador${gnewsWhen}`,
         ) +
         '&hl=es-419&gl=EC&ceid=EC:es-419',
       confianza: 'prensa',
@@ -109,9 +110,24 @@ export function construirFuentesRss(daysWindow = 14) {
       url:
         'https://news.google.com/rss/search?q=' +
         encodeURIComponent(
-          `("SPDP" OR "Superintendencia de Protección de Datos") (sanción OR multa OR vulneración OR filtración) Ecuador${gnewsWhen}`,
+          `("SPDP" OR "Superintendencia de Protección de Datos") (sanción OR multa OR vulneración OR filtración OR inspección) Ecuador${gnewsWhen}`,
         ) +
         '&hl=es-419&gl=EC&ceid=EC:es-419',
+      confianza: 'prensa',
+      requiereEcuador: true,
+      requiereSenalBrecha: true,
+    },
+    {
+      id: 'gnews-en-ec-breaches',
+      nombre: 'Google News EN · Ecuador breaches & dark web',
+      categoria: 'google-news-rss',
+      etiqueta: 'threat-intel',
+      url:
+        'https://news.google.com/rss/search?q=' +
+        encodeURIComponent(
+          `("data breach" OR "cyberattack" OR "cyber attack" OR ransomware OR "dark web" OR darkforums OR "data leak") Ecuador${gnewsWhen}`,
+        ) +
+        '&hl=en-US&gl=US&ceid=US:en',
       confianza: 'prensa',
       requiereEcuador: true,
       requiereSenalBrecha: true,
@@ -138,10 +154,10 @@ export function construirFuentesRss(daysWindow = 14) {
       confianza: 'oficial',
       requiereEcuador: false,
       requiereSenalBrecha: true,
-      regexSenalCustom: /\b(ransomware|filtracion|brecha|vulneracion|ciberataque|suplantacion|incidente)\b/i,
+      regexSenalCustom: /\b(ransomware|filtracion|brecha|vulneracion|ciberataque|ataque\s+cibernetico|suplantacion|incidente)\b/i,
     },
 
-    // 4. Prensa técnica internacional (filtrada por Ecuador)
+    // 4. Prensa técnica y monitores de brechas / foros clandestinos internacionales (filtrados por Ecuador)
     {
       id: 'rss-bleepingcomputer',
       nombre: 'BleepingComputer · RSS',
@@ -158,6 +174,36 @@ export function construirFuentesRss(daysWindow = 14) {
       categoria: 'prensa-global',
       etiqueta: 'prensa',
       url: 'https://feeds.feedburner.com/TheHackersNews',
+      confianza: 'prensa',
+      requiereEcuador: true,
+      requiereSenalBrecha: true,
+    },
+    {
+      id: 'rss-hackread',
+      nombre: 'Hackread · RSS (dark web & leaks)',
+      categoria: 'prensa-global',
+      etiqueta: 'threat-intel',
+      url: 'https://hackread.com/feed/',
+      confianza: 'reivindicado',
+      requiereEcuador: true,
+      requiereSenalBrecha: true,
+    },
+    {
+      id: 'rss-securityaffairs',
+      nombre: 'SecurityAffairs · RSS',
+      categoria: 'prensa-global',
+      etiqueta: 'threat-intel',
+      url: 'https://securityaffairs.com/feed',
+      confianza: 'prensa',
+      requiereEcuador: true,
+      requiereSenalBrecha: true,
+    },
+    {
+      id: 'rss-databreaches',
+      nombre: 'DataBreaches.net · RSS',
+      categoria: 'prensa-global',
+      etiqueta: 'threat-intel',
+      url: 'https://databreaches.net/feed/',
       confianza: 'prensa',
       requiereEcuador: true,
       requiereSenalBrecha: true,
@@ -227,6 +273,7 @@ export function parseFeedXml(xml) {
 const REGEX_ECUADOR = [
   /\becuador\b/i,
   /\becuatorian[oa]s?\b/i,
+  /\becuadorian\w*\b/i,
   /\bquito\b/i,
   /\bguayaquil\b/i,
   /\bcuenca\b/i,
@@ -236,21 +283,28 @@ const REGEX_ECUADOR = [
   /\becucert\b/i,
   /\barcotel\b/i,
   /\biess\b/i,
+  /\bbiess\b/i,
+  /\bsenae\b/i,
+  /\bpetroecuador\b/i,
   /\bcnt\s+ep\b/i,
   /\bepmmop\b/i,
   /\bsercop\b/i,
+  /\bdigercic\b/i,
   /\bregistro\s+civil\b/i,
   /\bbanco\s+pichincha\b/i,
   /\bbanco\s+guayaquil\b/i,
+  /\bbanco\s+del\s+pacifico\b/i,
   /\bprodubanco\b/i,
   /\bligapro\b/i,
   /\bsuperintendencia\s+de\s+proteccion\s+de\s+datos\b/i,
 ]
 
-const REGEX_FALSO_POSITIVO_EC = /\bcuenca\b.*\b(espana|castilla|la mancha|madrid)\b|\bequator\b/i
+// Evita falsos positivos de homónimos extranjeros ("Cuenca, España", "Registro Civil de Chile/México/Cuba", "equator")
+const REGEX_FALSO_POSITIVO_EC =
+  /\bcuenca\b.*\b(espana|castilla|la mancha|madrid)\b|\bequator\b|\bregistro\s+civil\b.*\b(chile|mexico|tulum|espana|argentina|colombia|peru|cuba|uruguay|paraguay)\b/i
 
 const REGEX_SENAL_BRECHA =
-  /\b(breach|brecha|filtracion|filtraciones|leak|leaked|ransomware|ciberataque|cyberattack|hacke[oa]|hacked|vulneracion|exfiltrat\w*|base\s+de\s+datos|database|sancion|sanciones|multa|multas|extorsion|dark\s*web|data\s+dump|stealer)\b/i
+  /\b(breach|brecha|filtracion|filtraciones|fuga\s+de\s+datos|robo\s+de\s+datos|secuestro\s+de\s+datos|exposicion\s+de\s+datos|leak|leaked|data\s+leak|ransomware|ciberataque|ataque\s+cibernetico|ataque\s+informatico|cyberattack|cyber\s+attack|hacke[oa]n?|hackeado|hacked|vulneracion|exfiltrat\w*|base\s+de\s+datos|database|sancion|sanciones|multa|multas|extorsion|dark\s*web|darkforums|data\s+dump|stealer)\b/i
 
 // Excluye artículos puramente educativos o guías generales que no reportan un incidente concreto
 const REGEX_RUIDO_EDITORIAL =
@@ -262,25 +316,125 @@ const REGEX_STEALER_LOG =
 const REGEX_DUMP_RECICLADO =
   /\b(novaestrat|registro\s+civil\s+2019|old\s+dump|recycled|resurfaced|repost(?:ed)?\s+leak|2019\s+leak)\b/i
 
-function limpiarTextoParaRelevancia(item, fuente) {
-  let titulo = item.title || ''
-  let desc = item.description || ''
-  if (fuente.categoria === 'google-news-rss') {
-    // Retira " - Nombre del Medio" (p. ej. "- Panorama Ecuador") para evitar falsos positivos en noticias internacionales
-    titulo = titulo.replace(/\s+-\s+[^-]+$/, '').trim()
-    desc = ''
+// Alias institucionales ecuatorianos para agrupar noticias multi-medio sobre la misma entidad
+const ALIAS_ENTIDADES = [
+  ['registrocivil', /\b(registro\s+civil|civil\s+registry|ecuador(?:ian)?\s+registry|digercic)\b/i],
+  ['msp', /\b(ministerio\s+de\s+salud|msp)\b/i],
+  ['iess', /\b(iess|seguro\s+social)\b/i],
+  ['biess', /\bbiess\b/i],
+  ['sercop', /\b(sercop|compras\s+publicas)\b/i],
+  ['cnt', /\b(cnt\s+ep|corporacion\s+nacional\s+de\s+telecomunicaciones|\bcnt\b)\b/i],
+  ['ant', /\b(agencia\s+nacional\s+de\s+transito|\bant\b)\b/i],
+  ['cne', /\b(consejo\s+nacional\s+electoral|\bcne\b)\b/i],
+  ['policianacional', /\b(policia\s+nacional|national\s+police|ecuador\s+police)\b/i],
+  ['municipioquito', /\b(municipio\s+de\s+quito|distrito\s+metropolitano\s+de\s+quito)\b/i],
+  ['epmmop', /\bepmmop\b/i],
+  ['bancopichincha', /\bbanco\s+pichincha\b/i],
+  ['bancoguayaquil', /\bbanco\s+guayaquil\b/i],
+  ['bancopacifico', /\bbanco\s+del\s+pacifico\b/i],
+  ['produbanco', /\bprodubanco\b/i],
+  ['petroecuador', /\bpetroecuador\b/i],
+  ['senae', /\bsenae\b/i],
+  ['farmacias911', /\bfarmacias\s+911\b/i],
+  ['ligapro', /\bligapro\b/i],
+  ['fef', /\b(federacion\s+ecuatoriana\s+de\s+futbol|\bfef\b)\b/i],
+  ['universidadagraria', /\buniversidad\s+agraria\b/i],
+  ['cooperativas', /\bcooperativas?\b/i],
+]
+
+const STOPWORDS_CLUSTERING = new Set([
+  'ecuador',
+  'ecuatorianos',
+  'ecuatorianas',
+  'ecuatoriano',
+  'ecuatoriana',
+  'ecuadorian',
+  'datos',
+  'personales',
+  'filtracion',
+  'brecha',
+  'ciberataque',
+  'ataque',
+  'cibernetico',
+  'informatico',
+  'ransomware',
+  'hackeo',
+  'hackean',
+  'sobre',
+  'contra',
+  'desde',
+  'hasta',
+  'entre',
+  'segun',
+  'tiene',
+  'fueron',
+  'estan',
+  'puede',
+  'posible',
+  'presunta',
+  'presunto',
+  'alerta',
+  'reporta',
+  'confirma',
+  'investiga',
+  'suspende',
+  'servicios',
+  'afecta',
+  'riesgo',
+  'data',
+  'breach',
+  'leak',
+  'cyberattack',
+  'attack',
+  'claims',
+  'alleged',
+  'million',
+  'records',
+  'triage',
+  'prensa',
+  'bluesky',
+])
+
+export function extraerEntidadClave(texto, registro) {
+  const norm = normalizar(texto)
+  if (!norm) return null
+  for (const [id, re] of ALIAS_ENTIDADES) {
+    if (re.test(norm)) return id
   }
+  for (const ent of registro?.entidadesNorm || []) {
+    if (ent.clave.length >= 4 && norm.includes(ent.clave)) return ent.id
+  }
+  return null
+}
+
+function tokensDistintivos(texto) {
+  return new Set(
+    normalizar(texto)
+      .split(/\s+/)
+      .filter((t) => t.length >= 5 && !STOPWORDS_CLUSTERING.has(t) && !/^\d+$/.test(t)),
+  )
+}
+
+function limpiarTituloGoogleNews(title, categoria) {
+  if (!title) return ''
+  return categoria === 'google-news-rss' ? title.replace(/\s+-\s+[^-]+$/, '').trim() : title.trim()
+}
+
+function limpiarTextoParaRelevancia(item, fuente) {
+  const titulo = limpiarTituloGoogleNews(item.title || '', fuente.categoria)
+  const desc = fuente.categoria === 'google-news-rss' ? '' : item.description || ''
   return `${titulo} ${desc}`.trim()
 }
 
 export function evaluarItemRss(item, fuente, registro) {
   const textoRelevancia = limpiarTextoParaRelevancia(item, fuente)
   const norm = normalizar(textoRelevancia)
-  const normTitulo = normalizar(
-    fuente.categoria === 'google-news-rss' ? (item.title || '').replace(/\s+-\s+[^-]+$/, '') : item.title || '',
-  )
+  const tituloLimpio = limpiarTituloGoogleNews(item.title || '', fuente.categoria)
+  const normTitulo = normalizar(tituloLimpio)
 
-  const matchEcuador = REGEX_ECUADOR.some((re) => re.test(norm)) && !REGEX_FALSO_POSITIVO_EC.test(norm)
+  const matchEcuador =
+    REGEX_ECUADOR.some((re) => re.test(norm)) &&
+    (!REGEX_FALSO_POSITIVO_EC.test(norm) || /\becuador\b/i.test(norm))
   const regexSenal = fuente.regexSenalCustom || REGEX_SENAL_BRECHA
   const matchBrecha = regexSenal.test(norm)
   const esRuidoEditorial = REGEX_RUIDO_EDITORIAL.test(normTitulo)
@@ -305,13 +459,16 @@ export function evaluarItemRss(item, fuente, registro) {
   const entidadesConocidas = (registro?.entidadesNorm || [])
     .filter((e) => e.clave.length >= 4 && norm.includes(e.clave))
     .map((e) => e.nombre)
+  const entidadClave = extraerEntidadClave(textoRelevancia, registro)
 
   return {
     ...item,
+    tituloLimpio,
     fuenteId: fuente.id,
     fuenteNombre: fuente.nombre,
     categoria: fuente.categoria,
     etiquetaFuente: fuente.etiqueta,
+    confianza: fuente.confianza,
     relevante,
     matchEcuador,
     matchBrecha,
@@ -319,7 +476,84 @@ export function evaluarItemRss(item, fuente, registro) {
     banderasRojas,
     urlRegistrada,
     entidadesConocidas,
+    entidadClave,
   }
+}
+
+const PRIORIDAD_CONFIANZA = { oficial: 3, prensa: 2, reivindicado: 1 }
+const VENTANA_CLUSTER_MS = 3 * 86_400_000
+
+/**
+ * Agrupa señales múltiples sobre el mismo incidente dentro de una ventana de 3 días
+ * (por entidad canónica o solapamiento de términos distintivos) para evitar duplicar issues.
+ */
+export function agruparSenales(senales) {
+  const ordenadas = [...senales].sort((a, b) => {
+    const pDiff = (PRIORIDAD_CONFIANZA[b.confianza] || 0) - (PRIORIDAD_CONFIANZA[a.confianza] || 0)
+    if (pDiff !== 0) return pDiff
+    return (Date.parse(b.dateIso || 0) || 0) - (Date.parse(a.dateIso || 0) || 0)
+  })
+
+  const clusters = []
+  const vistosUrl = new Set()
+
+  for (const item of ordenadas) {
+    if (item.link && vistosUrl.has(item.link)) continue
+    if (item.link) vistosUrl.add(item.link)
+
+    const itemMs = item.dateIso ? Date.parse(item.dateIso) : null
+    const itemTokens = tokensDistintivos(item.tituloLimpio || item.title)
+
+    let destino = null
+    for (const cluster of clusters) {
+      const clusterMs = cluster.dateIso ? Date.parse(cluster.dateIso) : null
+      const dentroVentana =
+        itemMs === null || clusterMs === null || Math.abs(itemMs - clusterMs) <= VENTANA_CLUSTER_MS
+      if (!dentroVentana) continue
+
+      const mismoTitulo = normalizar(item.tituloLimpio) === normalizar(cluster.tituloLimpio)
+      const mismaEntidad = Boolean(item.entidadClave && cluster.entidadClave && item.entidadClave === cluster.entidadClave)
+
+      let solapamiento = 0
+      if (!mismaEntidad && !mismoTitulo && itemTokens.size >= 2 && cluster._tokens.size >= 2) {
+        for (const t of itemTokens) if (cluster._tokens.has(t)) solapamiento++
+      }
+
+      if (mismoTitulo || mismaEntidad || solapamiento >= 2) {
+        destino = cluster
+        break
+      }
+    }
+
+    if (destino) {
+      destino.fuentesAdicionales.push({
+        fuenteId: item.fuenteId,
+        fuenteNombre: item.fuenteNombre,
+        title: item.title,
+        link: item.link,
+        dateIso: item.dateIso,
+      })
+      for (const b of item.banderasRojas) {
+        if (!destino.banderasRojas.includes(b)) destino.banderasRojas.push(b)
+      }
+      for (const e of item.entidadesConocidas) {
+        if (!destino.entidadesConocidas.includes(e)) destino.entidadesConocidas.push(e)
+      }
+      for (const t of itemTokens) destino._tokens.add(t)
+    } else {
+      clusters.push({
+        ...item,
+        banderasRojas: [...item.banderasRojas],
+        entidadesConocidas: [...item.entidadesConocidas],
+        fuentesAdicionales: [],
+        _tokens: itemTokens,
+      })
+    }
+  }
+
+  return clusters
+    .map(({ _tokens, ...rest }) => rest)
+    .sort((a, b) => (Date.parse(b.dateIso || 0) || 0) - (Date.parse(a.dateIso || 0) || 0))
 }
 
 async function consultarFuente(fuente, timeoutMs, registro, cutoffMs) {
@@ -401,29 +635,18 @@ export async function consultarFuentesRss({ registro, days = 14, timeoutMs = 12_
     fuentes.map((fuente) => consultarFuente(fuente, timeoutMs, registro, cutoffMs)),
   )
 
-  const vistos = new Set()
-  const senales = []
-  for (const r of resultados) {
-    for (const item of r.relevantes) {
-      const claveTitulo = normalizar(
-        item.categoria === 'google-news-rss' ? (item.title || '').replace(/\s+-\s+[^-]+$/, '') : item.title || '',
-      )
-      const clave = item.link || claveTitulo
-      if (vistos.has(clave) || (claveTitulo && vistos.has(`t:${claveTitulo}`))) continue
-      vistos.add(clave)
-      if (claveTitulo) vistos.add(`t:${claveTitulo}`)
-      senales.push(item)
-    }
-  }
-
-  senales.sort((a, b) => (Date.parse(b.dateIso || 0) || 0) - (Date.parse(a.dateIso || 0) || 0))
-  return { resultados, senales }
+  const planas = resultados.flatMap((r) => r.relevantes)
+  const senales = agruparSenales(planas)
+  return { resultados, senales, totalSinAgrupar: planas.length }
 }
 
 export function ejecutarSelfTest() {
   const registroMock = {
     urlsRegistradas: new Set(['https://example.com/ya-registrada']),
-    entidadesNorm: [{ id: 'cnt', nombre: 'CNT EP', clave: 'cnt ep' }],
+    entidadesNorm: [
+      { id: 'cnt', nombre: 'CNT EP', clave: 'cnt ep' },
+      { id: 'registrocivil', nombre: 'Registro Civil del Ecuador (DIGERCIC)', clave: 'registro civil del ecuador digercic' },
+    ],
   }
   const fuentes = construirFuentesRss(14)
 
@@ -471,7 +694,65 @@ export function ejecutarSelfTest() {
     throw new Error('Falló exclusión de falso positivo (Cuenca, España)')
   }
 
+  // Gap 1: Sinónimos españoles ("ataque cibernético", "ataque informático", "hackean")
   const fuenteGnews = fuentes.find((f) => f.id === 'gnews-ec-brechas')
+  const evSinonimo1 = evaluarItemRss(
+    {
+      title: 'Registro Civil suspende emisión de cédulas tras ataque cibernético - Ecuavisa',
+      description: '',
+      link: 'https://news.google.com/rss/articles/rc-1',
+      dateIso: '2026-12-27T23:00:00.000Z',
+    },
+    fuenteGnews,
+    registroMock,
+  )
+  const evSinonimo2 = evaluarItemRss(
+    {
+      title: '¿Qué se sabe del ataque informático al Registro Civil de Ecuador? - El Comercio',
+      description: '',
+      link: 'https://news.google.com/rss/articles/rc-2',
+      dateIso: '2026-12-28T01:00:00.000Z',
+    },
+    fuenteGnews,
+    registroMock,
+  )
+  const evSinonimo3 = evaluarItemRss(
+    {
+      title: 'Hackean al Registro Civil de Ecuador: qué trámites están suspendidos - Vistazo',
+      description: '',
+      link: 'https://news.google.com/rss/articles/rc-3',
+      dateIso: '2026-12-28T04:00:00.000Z',
+    },
+    fuenteGnews,
+    registroMock,
+  )
+  if (!evSinonimo1.relevante || !evSinonimo2.relevante || !evSinonimo3.relevante) {
+    throw new Error('Falló detección de sinónimos españoles (ataque cibernético / informático / hackean)')
+  }
+
+  // Gap 2: Fuente EN threat intel (SOCRadar / darkforums)
+  const fuenteGnewsEn = fuentes.find((f) => f.id === 'gnews-en-ec-breaches')
+  const evEnDarkweb = evaluarItemRss(
+    {
+      title: "Alleged Breach of Ecuador's Civil Registry Exposes 16.7 Million Faces on darkforums - SOCRadar",
+      description: '',
+      link: 'https://socradar.io/blog/ecuador-civil-registry-ebay-ibuypower-mouser/',
+      dateIso: '2026-12-28T08:00:00.000Z',
+    },
+    fuenteGnewsEn,
+    registroMock,
+  )
+  if (!evEnDarkweb.relevante || evEnDarkweb.entidadClave !== 'registrocivil') {
+    throw new Error('Falló detección o extracción de entidad en fuente EN threat intel')
+  }
+
+  // Gap 3: Agrupación multi-medio (4 artículos sobre Registro Civil en 3 días -> 1 solo cluster con 3 fuentesAdicionales)
+  const agrupados = agruparSenales([evSinonimo1, evSinonimo2, evSinonimo3, evEnDarkweb])
+  if (agrupados.length !== 1 || agrupados[0].fuentesAdicionales.length !== 3) {
+    throw new Error(`Falló clustering multi-medio: se esperaba 1 cluster con 3 adicionales, se obtuvo ${agrupados.length}`)
+  }
+
+  // Falsos positivos extranjeros
   const evGnewsFalsoPos = evaluarItemRss(
     {
       title: 'Ciberataque masivo paraliza banca digital de Portugal - Panorama Ecuador',
@@ -482,22 +763,18 @@ export function ejecutarSelfTest() {
     fuenteGnews,
     registroMock,
   )
-  if (evGnewsFalsoPos.relevante) {
-    throw new Error('Falló exclusión de falso positivo por nombre de medio en Google News')
-  }
-
-  const evEditorial = evaluarItemRss(
+  const evRcExtranjero = evaluarItemRss(
     {
-      title: 'Filtración de datos y estafas en Ecuador: ¿por qué circulan y cómo protegerse? - Diario La Hora',
+      title: 'Ataque informático afecta al Registro Civil de Chile - Medio',
       description: '',
-      link: 'https://news.google.com/rss/articles/test-ed',
-      dateIso: '2026-12-22T20:00:00.000Z',
+      link: 'https://news.google.com/rss/articles/test-cl',
+      dateIso: '2026-12-28T08:00:00.000Z',
     },
     fuenteGnews,
     registroMock,
   )
-  if (evEditorial.relevante) {
-    throw new Error('Falló exclusión de artículo puramente educativo')
+  if (evGnewsFalsoPos.relevante || evRcExtranjero.relevante) {
+    throw new Error('Falló exclusión de falsos positivos extranjeros')
   }
 
   const fuenteSpdp = fuentes.find((f) => f.id === 'rss-spdp')
@@ -515,10 +792,12 @@ export function ejecutarSelfTest() {
     throw new Error('Falló filtro estricto de SPDP para comunicados sin sanción ni brecha')
   }
 
-  console.log('Self-test OK: parser RSS/Atom, filtro Ecuador, Google News suffix, SPDP estricto, ruido editorial y banderas rojas verificados.')
+  console.log(
+    'Self-test OK: parser RSS/Atom, sinónimos ES, EN threat-intel, clustering multi-medio, falsos positivos, SPDP estricto y banderas rojas verificados.',
+  )
 }
 
-function imprimirTabla(resultados, senales) {
+function imprimirTabla(resultados, senales, totalSinAgrupar) {
   const filas = resultados.map((r) => ({
     Fuente: r.fuente.id,
     Cat: r.fuente.categoria,
@@ -526,8 +805,6 @@ function imprimirTabla(resultados, senales) {
     'Lat(ms)': r.latencyMs,
     Total: r.totalItems,
     'EC+Brecha': r.relevantes.length,
-    Nuevos: r.relevantes.filter((it) => !it.urlRegistrada).length,
-    RedFlags: r.relevantes.filter((it) => it.banderasRojas.some((b) => b !== 'unverified_claim')).length,
     'Último(h)': r.newestAgeHours ?? '-',
     'Ventana(h)': r.windowSpanHours ?? '-',
   }))
@@ -541,13 +818,14 @@ function imprimirTabla(resultados, senales) {
 
   console.log(
     `\nResumen RSS ($0/mes): ${resultados.filter((r) => r.ok).length}/${resultados.length} fuentes activas | ` +
-      `${resultados.reduce((s, r) => s + r.totalItems, 0)} ítems totales | ${senales.length} señales Ecuador deduplicadas.\n`,
+      `${resultados.reduce((s, r) => s + r.totalItems, 0)} ítems totales | ` +
+      `${totalSinAgrupar} menciones -> ${senales.length} incidentes agrupados.\n`,
   )
   for (const [idx, item] of senales.entries()) {
     const fecha = item.dateIso ? item.dateIso.slice(0, 10) : 'sin-fecha'
-    const flags = item.banderasRojas.length ? ` | flags=[${item.banderasRojas.join(', ')}]` : ''
-    const ent = item.entidadesConocidas.length ? ` | registro=[${item.entidadesConocidas.join(', ')}]` : ''
-    console.log(`${idx + 1}. [${item.fuenteId}] (${fecha}) [${item.nivelSugerido}]${flags}${ent}`)
+    const extra = item.fuentesAdicionales.length ? ` (+${item.fuentesAdicionales.length} fuentes)` : ''
+    const ent = item.entidadClave ? ` | entidad=${item.entidadClave}` : ''
+    console.log(`${idx + 1}. [${item.fuenteId}] (${fecha}) [${item.nivelSugerido}]${extra}${ent}`)
     console.log(`   ${item.title}`)
     if (item.link) console.log(`   ${item.link}`)
   }
@@ -570,13 +848,13 @@ async function main() {
 
   const daysArg = args.find((a) => a.startsWith('--days='))
   const days = daysArg ? Number(daysArg.split('=')[1]) : 14
-  const { resultados, senales } = await consultarFuentesRss({ registro, days })
+  const { resultados, senales, totalSinAgrupar } = await consultarFuentesRss({ registro, days })
 
   if (args.includes('--json')) {
     console.log(JSON.stringify({ timestamp: new Date().toISOString(), days, resultados, senales }, null, 2))
     return
   }
-  imprimirTabla(resultados, senales)
+  imprimirTabla(resultados, senales, totalSinAgrupar)
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)

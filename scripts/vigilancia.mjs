@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { chdir } from 'node:process'
 import { leerRegistro } from './registro.mjs'
-import { consultarFuentesRss, normalizar } from './fuentes-rss.mjs'
+import { consultarFuentesRss, extraerEntidadClave, normalizar } from './fuentes-rss.mjs'
 
 const args = process.argv.slice(2)
 const dryRun = args.includes('--dry-run')
@@ -13,19 +13,22 @@ const rssDays = daysArg ? Number(daysArg.split('=')[1]) : 14
 const repo = process.env.GITHUB_REPOSITORY || 'galortega/brechas.ec'
 const token = process.env.GITHUB_TOKEN
 
+const VENTANA_DEDUP_ENTIDAD_MS = 7 * 86_400_000
+
 async function fetchJson(url) {
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'brechas.ec-vigilancia/1.1' },
+    headers: { 'User-Agent': 'brechas.ec-vigilancia/1.2' },
     signal: AbortSignal.timeout(12_000),
   })
   if (!res.ok) throw new Error(`${url} -> HTTP ${res.status}`)
   return res.json()
 }
 
-async function listarIssuesExistentes() {
+async function listarIssuesExistentes(registro) {
   const urls = new Set()
   const titulos = new Set()
-  if (!token) return { urls, titulos }
+  const entidadesRecientes = new Set()
+  if (!token) return { urls, titulos, entidadesRecientes }
   const res = await fetch(
     `https://api.github.com/repos/${repo}/issues?state=all&labels=triage&per_page=100`,
     {
@@ -36,13 +39,19 @@ async function listarIssuesExistentes() {
       signal: AbortSignal.timeout(12_000),
     },
   )
-  if (!res.ok) return { urls, titulos }
+  if (!res.ok) return { urls, titulos, entidadesRecientes }
   const items = await res.json()
+  const ahora = Date.now()
   for (const item of items) {
     titulos.add(normalizar(item.title))
     for (const m of String(item.body || '').matchAll(/https:\/\/[^\s)]+/g)) urls.add(m[0])
+    const creadoMs = Date.parse(item.created_at || 0)
+    if (creadoMs && ahora - creadoMs <= VENTANA_DEDUP_ENTIDAD_MS) {
+      const ent = extraerEntidadClave(item.title || '', registro)
+      if (ent) entidadesRecientes.add(ent)
+    }
   }
-  return { urls, titulos }
+  return { urls, titulos, entidadesRecientes }
 }
 
 async function crearIssue(titulo, cuerpo, etiquetas) {
@@ -68,7 +77,7 @@ async function crearIssue(titulo, cuerpo, etiquetas) {
   console.log(`Issue creado: ${data.html_url}`)
 }
 
-async function vigilarRansomwareLive() {
+async function vigilarRansomwareLive(registro) {
   const hallazgos = []
   try {
     const victims = await fetchJson('https://api.ransomware.live/v2/countryvictims/EC')
@@ -80,9 +89,13 @@ async function vigilarRansomwareLive() {
       const grupo = v.group || v.group_name || 'desconocido'
       const fecha = String(v.discovered || v.published || '').slice(0, 10)
       const url = v.permalink || 'https://www.ransomware.live/countrymap/EC'
+      const entidadClave = extraerEntidadClave(victima, registro)
       hallazgos.push({
         clave: normalizar(`${victima} ${fecha}`),
         url,
+        urlsTodas: [url],
+        fechaMs: fecha ? Date.parse(fecha) : null,
+        entidadClave,
         titulo: `[Triage · Ransomware.live] ${victima} (${grupo}, ${fecha})`,
         etiquetas: ['triage', 'reivindicado'],
         cuerpo: `## Posible reivindicación detectada en Ransomware.live (EC)
@@ -97,7 +110,7 @@ async function vigilarRansomwareLive() {
 - [ ] Buscar comunicado oficial de la entidad, resolución de la SPDP o reporte de prensa ecuatoriana.
 - [ ] Si **no** hay confirmación oficial, clasificar estrictamente como \`verificacion = 'reivindicado'\` con fecha de revisión (\`revisar\`).
 - [ ] Verificar que **no** se enlazan archivos filtrados ni portales \`.onion\`.
-- [ ] Añadir migración SQL en \`migrations/\` y sincronizar Firestore con \`npm run seed\`.`,
+- [ ] Añadir migración SQL en \`migrations/\` y redesplegar (Cloud Run sincroniza automáticamente con Firestore).`,
       })
     }
   } catch (err) {
@@ -108,10 +121,7 @@ async function vigilarRansomwareLive() {
 
 function construirHallazgoRss(item) {
   const fecha = item.dateIso ? item.dateIso.slice(0, 10) : 'sin-fecha'
-  const tituloLimpio =
-    item.categoria === 'google-news-rss'
-      ? (item.title || '').replace(/\s+-\s+[^-]+$/, '').trim()
-      : (item.title || '').trim()
+  const tituloLimpio = (item.tituloLimpio || item.title || '').trim()
 
   const prefijo =
     item.fuenteId === 'rss-spdp'
@@ -120,7 +130,9 @@ function construirHallazgoRss(item) {
         ? 'EcuCERT'
         : item.categoria === 'bluesky-rss'
           ? 'Bluesky'
-          : 'RSS'
+          : item.etiquetaFuente === 'threat-intel'
+            ? 'ThreatIntel'
+            : 'RSS'
 
   const etiquetas = ['triage']
   if (item.etiquetaFuente) etiquetas.push(item.etiquetaFuente)
@@ -132,12 +144,24 @@ function construirHallazgoRss(item) {
     : ''
 
   const bloqueRegistro = item.entidadesConocidas.length
-    ? `- **Posible coincidencia en registro actual:** ${item.entidadesConocidas.join(', ')}\n`
+    ? `- **Coincidencia en registro actual:** ${item.entidadesConocidas.join(', ')}\n`
     : ''
+
+  const adicionales = Array.isArray(item.fuentesAdicionales) ? item.fuentesAdicionales : []
+  const bloqueCobertura = adicionales.length
+    ? `\n### Cobertura adicional agrupada (${adicionales.length} fuentes)\n${adicionales
+        .map((a) => `- [${a.fuenteId}] ${a.title} (${a.dateIso ? a.dateIso.slice(0, 10) : 'sin-fecha'})${a.link ? `\n  ${a.link}` : ''}`)
+        .join('\n')}\n`
+    : ''
+
+  const urlsTodas = [item.link, ...adicionales.map((a) => a.link)].filter(Boolean)
 
   return {
     clave: normalizar(`${tituloLimpio} ${fecha}`),
     url: item.link || '',
+    urlsTodas,
+    fechaMs: item.dateIso ? Date.parse(item.dateIso) : null,
+    entidadClave: item.entidadClave || null,
     titulo: `[Triage · ${prefijo}] ${tituloLimpio.slice(0, 95)}`,
     etiquetas: [...new Set(etiquetas)],
     cuerpo: `## Señal detectada vía RSS abierto (${item.fuenteNombre})
@@ -145,23 +169,23 @@ function construirHallazgoRss(item) {
 - **Titular / extracto:** ${item.title}
 - **Fecha:** ${fecha}
 - **Nivel sugerido:** \`${item.nivelSugerido}\`
-- **Fuente:** ${item.link || 'Sin enlace'}
-${bloqueRegistro}${bloqueAlertas}
+- **Fuente principal:** ${item.link || 'Sin enlace'}
+${bloqueRegistro}${bloqueAlertas}${bloqueCobertura}
 ### Lista de verificación editorial (obligatoria antes de publicar)
 - [ ] Confirmar que la entidad afectada es ecuatoriana (alcance v1) y se trata de una brecha o sanción concreta (no artículo general ni filtración reciclada).
 - [ ] Contrastar con comunicado oficial de la entidad, resolución de la SPDP o prensa ecuatoriana independiente.
 - [ ] Clasificar como \`verificacion = 'confirmado'\` solo con fuente oficial o prensa contrastada; en caso contrario usar \`verificacion = 'reivindicado'\` con fecha de revisión (\`revisar\`).
 - [ ] Verificar que **no** se enlazan archivos filtrados, dumps ni portales \`.onion\`.
-- [ ] Añadir migración SQL en \`migrations/\` y sincronizar Firestore con \`npm run seed\`.`,
+- [ ] Añadir migración SQL en \`migrations/\` y redesplegar (Cloud Run sincroniza automáticamente con Firestore).`,
   }
 }
 
 async function vigilarFuentesRss(registro) {
-  const { resultados, senales } = await consultarFuentesRss({ registro, days: rssDays })
+  const { resultados, senales, totalSinAgrupar } = await consultarFuentesRss({ registro, days: rssDays })
   const activas = resultados.filter((r) => r.ok).length
   const totalItems = resultados.reduce((acc, r) => acc + r.totalItems, 0)
   console.log(
-    `Fuentes RSS (ventana ${rssDays}d): ${activas}/${resultados.length} activas, ${totalItems} ítems revisados, ${senales.length} señales Ecuador.`,
+    `Fuentes RSS (ventana ${rssDays}d): ${activas}/${resultados.length} activas, ${totalItems} ítems revisados, ${totalSinAgrupar} menciones -> ${senales.length} incidentes agrupados.`,
   )
   for (const fallo of resultados.filter((r) => !r.ok)) {
     console.warn(`Fuente RSS no disponible [${fallo.fuente.id}]: ${fallo.error}`)
@@ -180,6 +204,13 @@ async function vigilarFuentesRss(registro) {
   return senales.map(construirHallazgoRss)
 }
 
+function yaRegistradoRecientemente(item, brechasPorEmpresa) {
+  if (!item.entidadClave || !item.fechaMs) return false
+  const fechas = brechasPorEmpresa.get(item.entidadClave)
+  if (!fechas) return false
+  return fechas.some((fMs) => Math.abs(item.fechaMs - fMs) <= VENTANA_DEDUP_ENTIDAD_MS)
+}
+
 async function main() {
   const __dirname = dirname(fileURLToPath(import.meta.url))
   chdir(resolve(__dirname, '..'))
@@ -187,41 +218,61 @@ async function main() {
   const { brechas, empresas, fuentes } = leerRegistro()
   const urlsRegistradas = new Set(fuentes.map((f) => f.url).filter(Boolean))
   const clavesRegistradas = new Set(brechas.map((b) => normalizar(`${b.nombre} ${b.fecha}`)))
+  const brechasPorEmpresa = new Map()
+  for (const b of brechas) {
+    const ms = Date.parse(b.fecha)
+    if (!Number.isNaN(ms)) {
+      if (!brechasPorEmpresa.has(b.empresa)) brechasPorEmpresa.set(b.empresa, [])
+      brechasPorEmpresa.get(b.empresa).push(ms)
+    }
+  }
+
   const registro = {
     urlsRegistradas,
     entidadesNorm: empresas.map((e) => ({ id: e.id, nombre: e.nombre, clave: normalizar(e.nombre) })),
   }
 
-  const { urls: urlsIssues, titulos: titulosIssues } = await listarIssuesExistentes()
+  const { urls: urlsIssues, titulos: titulosIssues, entidadesRecientes } = await listarIssuesExistentes(registro)
 
   const candidatos = [
-    ...(await vigilarRansomwareLive()),
+    ...(await vigilarRansomwareLive(registro)),
     ...(await vigilarFuentesRss(registro)),
   ]
 
   const GENERIC_URLS = new Set(['https://www.ransomware.live/countrymap/EC'])
   const vistosEjecucion = new Set()
+  const entidadesEjecucion = new Set()
   let nuevos = 0
   for (const item of candidatos) {
     const tituloNorm = normalizar(item.titulo)
-    const urlEspecifica = item.url && !GENERIC_URLS.has(item.url) ? item.url : ''
+    const urlsEspecificas = (item.urlsTodas || [item.url]).filter((u) => u && !GENERIC_URLS.has(u))
+    const urlYaVista = urlsEspecificas.some(
+      (u) => urlsRegistradas.has(u) || urlsIssues.has(u) || vistosEjecucion.has(u),
+    )
+    const entidadYaCubierta =
+      Boolean(item.entidadClave) &&
+      (entidadesRecientes.has(item.entidadClave) ||
+        entidadesEjecucion.has(item.entidadClave) ||
+        yaRegistradoRecientemente(item, brechasPorEmpresa))
+
     if (
-      (urlEspecifica &&
-        (urlsRegistradas.has(urlEspecifica) || urlsIssues.has(urlEspecifica) || vistosEjecucion.has(urlEspecifica))) ||
+      urlYaVista ||
+      entidadYaCubierta ||
       clavesRegistradas.has(item.clave) ||
       titulosIssues.has(tituloNorm) ||
       vistosEjecucion.has(`t:${tituloNorm}`)
     ) {
       continue
     }
-    if (urlEspecifica) vistosEjecucion.add(urlEspecifica)
+    for (const u of urlsEspecificas) vistosEjecucion.add(u)
     vistosEjecucion.add(`t:${tituloNorm}`)
+    if (item.entidadClave) entidadesEjecucion.add(item.entidadClave)
 
     await crearIssue(item.titulo, item.cuerpo, item.etiquetas)
     nuevos++
     if (nuevos >= 5) break
   }
-  console.log(`Vigilancia completada: ${candidatos.length} señales revisadas, ${nuevos} issues nuevos.`)
+  console.log(`Vigilancia completada: ${candidatos.length} incidentes revisados, ${nuevos} issues nuevos.`)
 }
 
 main().catch((err) => {
