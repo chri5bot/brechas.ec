@@ -34,6 +34,8 @@ export const ENTIDADES_CRITICAS = new Set([
   'produbanco',
   'petroecuador',
   'senae',
+  'saludsa',
+  'interlab',
 ])
 
 export function calcularPrioridad({ entidadClave, esOficial = false, cantidadFuentes = 1 }) {

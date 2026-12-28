@@ -118,6 +118,21 @@ export function construirFuentesRss(daysWindow = 14) {
       requiereSenalBrecha: true,
     },
     {
+      id: 'gnews-ec-lopdp-avisos',
+      nombre: 'Google News EC · avisos LOPDP y accesos no autorizados',
+      categoria: 'google-news-rss',
+      etiqueta: 'prensa',
+      url:
+        'https://news.google.com/rss/search?q=' +
+        encodeURIComponent(
+          `("acceso no autorizado" OR "acceso a datos personales no autorizado" OR "vulneración de confidencialidad" OR "vulneración de seguridad" OR "vulneración de datos personales") Ecuador${gnewsWhen}`,
+        ) +
+        '&hl=es-419&gl=EC&ceid=EC:es-419',
+      confianza: 'prensa',
+      requiereEcuador: true,
+      requiereSenalBrecha: true,
+    },
+    {
       id: 'gnews-en-ec-breaches',
       nombre: 'Google News EN · Ecuador breaches & dark web',
       categoria: 'google-news-rss',
@@ -296,6 +311,8 @@ const REGEX_ECUADOR = [
   /\bbanco\s+del\s+pacifico\b/i,
   /\bprodubanco\b/i,
   /\bligapro\b/i,
+  /\bsaludsa\b/i,
+  /\binterlab\b/i,
   /\bsuperintendencia\s+de\s+proteccion\s+de\s+datos\b/i,
 ]
 
@@ -304,7 +321,7 @@ const REGEX_FALSO_POSITIVO_EC =
   /\bcuenca\b.*\b(espana|castilla|la mancha|madrid)\b|\bequator\b|\bregistro\s+civil\b.*\b(chile|mexico|tulum|espana|argentina|colombia|peru|cuba|uruguay|paraguay)\b/i
 
 const REGEX_SENAL_BRECHA =
-  /\b(breach|brecha|filtracion|filtraciones|fuga\s+de\s+datos|robo\s+de\s+datos|secuestro\s+de\s+datos|exposicion\s+de\s+datos|leak|leaked|data\s+leak|ransomware|ciberataque|ataque\s+cibernetico|ataque\s+informatico|cyberattack|cyber\s+attack|hacke[oa]n?|hackeado|hacked|vulneracion|exfiltrat\w*|base\s+de\s+datos|database|sancion|sanciones|multa|multas|extorsion|dark\s*web|darkforums|data\s+dump|stealer)\b/i
+  /\b(breach|brecha|filtracion|filtraciones|fuga\s+de\s+datos|robo\s+de\s+datos|secuestro\s+de\s+datos|exposicion\s+de\s+datos|acceso\s+(?:a\s+datos\s+personales\s+)?no\s+autorizado|extraccion\s+no\s+autorizada|vulneracion\s+de\s+(?:confidencialidad|seguridad|datos)|incidente\s+de\s+seguridad|leak|leaked|data\s+leak|ransomware|ciberataque|ataque\s+cibernetico|ataque\s+informatico|cyberattack|cyber\s+attack|hacke[oa]n?|hackeado|hacked|vulneracion|exfiltrat\w*|base\s+de\s+datos|database|sancion|sanciones|multa|multas|extorsion|dark\s*web|darkforums|data\s+dump|stealer)\b/i
 
 // Excluye artículos puramente educativos o guías generales que no reportan un incidente concreto
 const REGEX_RUIDO_EDITORIAL =
@@ -336,6 +353,8 @@ const ALIAS_ENTIDADES = [
   ['petroecuador', /\bpetroecuador\b/i],
   ['senae', /\bsenae\b/i],
   ['farmacias911', /\bfarmacias\s+911\b/i],
+  ['saludsa', /\bsaludsa\b/i],
+  ['interlab', /\binterlab\b/i],
   ['ligapro', /\bligapro\b/i],
   ['fef', /\b(federacion\s+ecuatoriana\s+de\s+futbol|\bfef\b)\b/i],
   ['universidadagraria', /\buniversidad\s+agraria\b/i],
@@ -792,8 +811,23 @@ export function ejecutarSelfTest() {
     throw new Error('Falló filtro estricto de SPDP para comunicados sin sanción ni brecha')
   }
 
+  const fuenteLopdp = fuentes.find((f) => f.id === 'gnews-ec-lopdp-avisos')
+  const evLopdpSaludsa = evaluarItemRss(
+    {
+      title: 'Saludsa informa sobre acceso a datos personales no autorizado - Medio',
+      description: '',
+      link: 'https://news.google.com/rss/articles/test-lopdp-saludsa',
+      dateIso: '2026-12-24T15:00:00.000Z',
+    },
+    fuenteLopdp,
+    registroMock,
+  )
+  if (!evLopdpSaludsa.relevante || evLopdpSaludsa.entidadClave !== 'saludsa') {
+    throw new Error('Falló detección de aviso LOPDP corporativo (Saludsa / acceso no autorizado)')
+  }
+
   console.log(
-    'Self-test OK: parser RSS/Atom, sinónimos ES, EN threat-intel, clustering multi-medio, falsos positivos, SPDP estricto y banderas rojas verificados.',
+    'Self-test OK: parser RSS/Atom, sinónimos ES, avisos LOPDP, EN threat-intel, clustering multi-medio, falsos positivos, SPDP estricto y banderas rojas verificados.',
   )
 }
 
