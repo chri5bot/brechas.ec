@@ -200,6 +200,8 @@ const pie: [string, [string, string][]][] = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <script is:inline src="/tema-init.js"></script>
     <link rel="preload" href={serif} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={sans} as="font" type="font/woff2" crossorigin />
     {transiciones && <Transiciones />}
@@ -209,7 +211,6 @@ const pie: [string, [string, string][]][] = [
     <link rel="icon" href="/icon.svg?v=3" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png?v=3" />
     <link rel="manifest" href="/site.webmanifest" />
-    <meta name="theme-color" content="#ffffff" />
     {noindex ? (
       <meta name="robots" content="noindex" />
     ) : (
@@ -305,6 +306,17 @@ const pie: [string, [string, string][]][] = [
             </span>
           </a>
         )}
+        <button
+          type="button"
+          id="tema-toggle"
+          class="tema-btn"
+          aria-label="Cambiar a modo oscuro"
+          title="Cambiar a modo oscuro"
+          aria-pressed="false"
+        >
+          <span class="icono-sol"><Icon name="sun" size={18} /></span>
+          <span class="icono-luna"><Icon name="moon" size={18} /></span>
+        </button>
       </nav>
     </header>
     <main class="frame" id="contenido">
@@ -316,7 +328,7 @@ const pie: [string, [string, string][]][] = [
         viewBox="0 0 72 76"
         aria-hidden="true"
         fill="none"
-        stroke="#eeedeb"
+        stroke="var(--watermark)"
         stroke-linecap="round"
         stroke-linejoin="round"
         stroke-width="3.6"
@@ -372,6 +384,37 @@ const pie: [string, [string, string][]][] = [
         </p>
       </div>
     </footer>
+    <script>
+      const btn = document.getElementById('tema-toggle')
+      if (btn) {
+        const mq = window.matchMedia('(prefers-color-scheme: dark)')
+        const meta = document.querySelector('meta[name="theme-color"]')
+        const sincronizar = (oscuro: boolean) => {
+          document.documentElement.dataset.theme = oscuro ? 'dark' : 'light'
+          btn.setAttribute('aria-pressed', oscuro ? 'true' : 'false')
+          const etiqueta = oscuro ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'
+          btn.setAttribute('aria-label', etiqueta)
+          btn.setAttribute('title', etiqueta)
+          if (meta) meta.setAttribute('content', oscuro ? '#131315' : '#ffffff')
+        }
+        const esOscuro = () => document.documentElement.dataset.theme === 'dark'
+        sincronizar(esOscuro())
+        btn.addEventListener('click', () => {
+          const siguiente = !esOscuro()
+          sincronizar(siguiente)
+          try {
+            localStorage.setItem('tema', siguiente ? 'oscuro' : 'claro')
+          } catch {}
+        })
+        mq.addEventListener('change', (e) => {
+          try {
+            if (!localStorage.getItem('tema')) sincronizar(e.matches)
+          } catch {
+            sincronizar(e.matches)
+          }
+        })
+      }
+    </script>
     {schema && (
       <script
         type="application/ld+json"

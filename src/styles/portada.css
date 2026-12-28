@@ -64,7 +64,7 @@
   line-height: 1.1;
   letter-spacing: -0.056em;
   margin: 4px 0 0;
-  color: #101012;
+  color: var(--ink-strong);
 }
 .intro h1 span {
   display: block;

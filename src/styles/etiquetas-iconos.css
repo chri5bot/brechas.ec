@@ -14,33 +14,33 @@
   position: relative;
   display: flex;
   padding: 2px 3px;
-  color: #6b6b70;
+  color: var(--muted);
 }
 .icono.reivindicado {
-  color: #b45309;
+  color: var(--amber-icon);
 }
 .etiqueta.reivindicado {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #f59e0b;
+  background: var(--amber-badge-bg);
+  color: var(--amber-strong);
+  border: 1px solid var(--amber-border);
 }
 .aviso-reivindicado {
   margin: 18px 0 22px;
   padding: 14px 16px;
   border-radius: 10px;
-  border: 1px solid #f59e0b;
-  background: #fffbeb;
-  color: #78350f;
+  border: 1px solid var(--amber-border);
+  background: var(--amber-bg);
+  color: var(--amber-ink);
   font-size: 14px;
   line-height: 1.55;
 }
 .aviso-reivindicado strong {
   display: block;
   margin-bottom: 4px;
-  color: #92400e;
+  color: var(--amber-strong);
 }
 .aviso-reivindicado a {
-  color: #92400e;
+  color: var(--amber-strong);
   text-decoration: underline;
 }
 .seccion-separada {
@@ -50,7 +50,7 @@
 }
 .seccion-separada .aclaracion-tier {
   margin: 4px 0 12px;
-  color: #92400e;
+  color: var(--amber-strong);
   font-size: 13.5px;
   line-height: 1.45;
 }
@@ -69,7 +69,7 @@
     padding: 6px 10px;
     border-radius: 7px;
     background: var(--ink);
-    color: white;
+    color: var(--btn-ink);
     font-size: 12px;
     font-weight: 480;
     line-height: 1.4;
