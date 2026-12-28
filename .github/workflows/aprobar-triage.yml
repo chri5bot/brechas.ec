@@ -1,0 +1,114 @@
+name: Generar PR borrador desde triage
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Número de issue de triage'
+        required: true
+        type: number
+      verificacion:
+        description: 'Clasificación editorial'
+        required: true
+        default: 'reivindicado'
+        type: choice
+        options:
+          - confirmado
+          - reivindicado
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  generar-pr:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.label.name == 'aprobar-confirmado' ||
+      github.event.label.name == 'aprobar-reivindicado'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolver parámetros
+        id: params
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "issue_number=${{ inputs.issue_number }}" >> "$GITHUB_OUTPUT"
+            echo "verificacion=${{ inputs.verificacion }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "issue_number=${{ github.event.issue.number }}" >> "$GITHUB_OUTPUT"
+            if [ "${{ github.event.label.name }}" = "aprobar-confirmado" ]; then
+              echo "verificacion=confirmado" >> "$GITHUB_OUTPUT"
+            else
+              echo "verificacion=reivindicado" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Instalar dependencias (para logo PNG y build de verificación)
+        run: bun install --frozen-lockfile
+
+      - name: Generar migración SQL y logo PNG
+        id: gen
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/generar-migracion-triage.mjs \
+            --issue=${{ steps.params.outputs.issue_number }} \
+            --verificacion=${{ steps.params.outputs.verificacion }}
+
+      - name: Verificar tipos y compilación de Astro
+        run: |
+          bun run check
+          bun run build
+
+      - name: Crear rama, commit y Pull Request borrador
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="${{ steps.gen.outputs.branch_name }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add "${{ steps.gen.outputs.migration_file }}"
+          if [ "${{ steps.gen.outputs.logo_created }}" = "true" ]; then
+            git add "${{ steps.gen.outputs.logo_file }}"
+          fi
+          git commit -m "feat(datos): borrador ${{ steps.gen.outputs.empresa_nombre }} (${{ steps.gen.outputs.fecha }}, ${{ steps.gen.outputs.verificacion }})"
+          git push --force-with-lease origin "$BRANCH"
+
+          PR_URL=$(gh pr create \
+            --draft \
+            --base main \
+            --head "$BRANCH" \
+            --title "Publicar: ${{ steps.gen.outputs.empresa_nombre }} (${{ steps.gen.outputs.fecha }} · ${{ steps.gen.outputs.verificacion }})" \
+            --body "Borrador generado automáticamente desde #${{ steps.params.outputs.issue_number }}.
+
+          - **Archivo SQL:** \`${{ steps.gen.outputs.migration_file }}\`
+          - **Verificación:** \`${{ steps.gen.outputs.verificacion }}\`
+          - **Slug esperado:** \`/brecha/${{ steps.gen.outputs.slug }}/\`
+
+          ### Revisión antes de fusionar (Merge)
+          - [ ] Revisar redacción de \`hechos\`, \`datos\`, \`respuesta\`, \`sector\` y \`riesgo\`.
+          - [ ] Confirmar que no existen enlaces a dumps ni portales \`.onion\`.
+          - [ ] Tras fusionar a \`main\`, redesplegar Cloud Run (\`brechas-ec\`) para publicar el cambio en producción.
+
+          Closes #${{ steps.params.outputs.issue_number }}")
+
+          gh issue comment "${{ steps.params.outputs.issue_number }}" \
+            --body "✅ Pull Request borrador generado y validado con \`astro check\` y \`astro build\`: ${PR_URL}
+
+          Revisa el diff SQL y haz **Merge** cuando esté listo para publicar."

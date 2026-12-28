@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { chdir } from 'node:process'
 import { leerRegistro } from './registro.mjs'
 import { consultarFuentesRss, extraerEntidadClave, normalizar } from './fuentes-rss.mjs'
+import { notificarAlertaAlta } from './notificar.mjs'
 
 const args = process.argv.slice(2)
 const dryRun = args.includes('--dry-run')
@@ -15,9 +16,36 @@ const token = process.env.GITHUB_TOKEN
 
 const VENTANA_DEDUP_ENTIDAD_MS = 7 * 86_400_000
 
+// Entidades críticas de Ecuador (sector público, identidad, telecomunicaciones, banca, energía)
+export const ENTIDADES_CRITICAS = new Set([
+  'registrocivil',
+  'msp',
+  'iess',
+  'biess',
+  'sercop',
+  'cnt',
+  'ant',
+  'cne',
+  'policianacional',
+  'municipioquito',
+  'bancopichincha',
+  'bancoguayaquil',
+  'bancopacifico',
+  'produbanco',
+  'petroecuador',
+  'senae',
+])
+
+export function calcularPrioridad({ entidadClave, esOficial = false, cantidadFuentes = 1 }) {
+  if (esOficial || cantidadFuentes >= 2 || (entidadClave && ENTIDADES_CRITICAS.has(entidadClave))) {
+    return 'alta-prioridad'
+  }
+  return 'baja-prioridad'
+}
+
 async function fetchJson(url) {
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'brechas.ec-vigilancia/1.2' },
+    headers: { 'User-Agent': 'brechas.ec-vigilancia/1.3' },
     signal: AbortSignal.timeout(12_000),
   })
   if (!res.ok) throw new Error(`${url} -> HTTP ${res.status}`)
@@ -54,9 +82,19 @@ async function listarIssuesExistentes(registro) {
   return { urls, titulos, entidadesRecientes }
 }
 
-async function crearIssue(titulo, cuerpo, etiquetas) {
+async function crearIssue(item) {
   if (dryRun || !token) {
-    console.log(`[DRY-RUN] Issue: ${titulo}\nLabels: ${etiquetas.join(', ')}\n`)
+    console.log(`[DRY-RUN] Issue: ${item.titulo}\nLabels: ${item.etiquetas.join(', ')}\n`)
+    if (item.prioridad === 'alta-prioridad') {
+      await notificarAlertaAlta({
+        titulo: item.titulo,
+        url: `https://github.com/${repo}/issues`,
+        fuente: item.fuenteResumen,
+        entidad: item.entidadNombre || item.entidadClave,
+        cantidadFuentes: item.cantidadFuentes || 1,
+        dryRun: true,
+      })
+    }
     return
   }
   const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
@@ -66,7 +104,7 @@ async function crearIssue(titulo, cuerpo, etiquetas) {
       Accept: 'application/vnd.github+json',
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ title: titulo, body: cuerpo, labels: etiquetas }),
+    body: JSON.stringify({ title: item.titulo, body: item.cuerpo, labels: item.etiquetas }),
     signal: AbortSignal.timeout(12_000),
   })
   if (!res.ok) {
@@ -74,7 +112,17 @@ async function crearIssue(titulo, cuerpo, etiquetas) {
     throw new Error(`No se pudo crear el issue (${res.status}): ${text}`)
   }
   const data = await res.json()
-  console.log(`Issue creado: ${data.html_url}`)
+  console.log(`Issue creado (${item.prioridad}): ${data.html_url}`)
+
+  if (item.prioridad === 'alta-prioridad') {
+    await notificarAlertaAlta({
+      titulo: item.titulo,
+      url: data.html_url,
+      fuente: item.fuenteResumen,
+      entidad: item.entidadNombre || item.entidadClave,
+      cantidadFuentes: item.cantidadFuentes || 1,
+    })
+  }
 }
 
 async function vigilarRansomwareLive(registro) {
@@ -90,27 +138,46 @@ async function vigilarRansomwareLive(registro) {
       const fecha = String(v.discovered || v.published || '').slice(0, 10)
       const url = v.permalink || 'https://www.ransomware.live/countrymap/EC'
       const entidadClave = extraerEntidadClave(victima, registro)
+      const prioridad = calcularPrioridad({ entidadClave, esOficial: false, cantidadFuentes: 1 })
+      const meta = {
+        origen: 'ransomware.live',
+        entidadClave,
+        victima,
+        grupo,
+        fecha,
+        prioridad,
+        fuentes: [{ titulo: `Ransomware.live · Registro público (${grupo})`, url }],
+      }
       hallazgos.push({
         clave: normalizar(`${victima} ${fecha}`),
         url,
         urlsTodas: [url],
         fechaMs: fecha ? Date.parse(fecha) : null,
         entidadClave,
+        entidadNombre: victima,
+        prioridad,
+        cantidadFuentes: 1,
+        fuenteResumen: `Ransomware.live (${grupo})`,
         titulo: `[Triage · Ransomware.live] ${victima} (${grupo}, ${fecha})`,
-        etiquetas: ['triage', 'reivindicado'],
+        etiquetas: ['triage', 'reivindicado', prioridad],
         cuerpo: `## Posible reivindicación detectada en Ransomware.live (EC)
 
 - **Entidad mencionada:** ${victima}
 - **Grupo:** ${grupo}
 - **Fecha detectada:** ${fecha || 'Sin fecha exacta'}
+- **Prioridad:** \`${prioridad}\`
 - **Fuente pública (monitor):** ${url}
+
+### Publicación rápida (1 clic)
+Aplica la etiqueta \`aprobar-reivindicado\` (o \`aprobar-confirmado\` si ya existe comunicado oficial) para que GitHub Actions genere automáticamente un **Pull Request borrador** con la migración SQL y el logo.
 
 ### Lista de verificación editorial (obligatoria antes de publicar)
 - [ ] Confirmar que la entidad es ecuatoriana (alcance v1).
 - [ ] Buscar comunicado oficial de la entidad, resolución de la SPDP o reporte de prensa ecuatoriana.
 - [ ] Si **no** hay confirmación oficial, clasificar estrictamente como \`verificacion = 'reivindicado'\` con fecha de revisión (\`revisar\`).
 - [ ] Verificar que **no** se enlazan archivos filtrados ni portales \`.onion\`.
-- [ ] Añadir migración SQL en \`migrations/\` y redesplegar (Cloud Run sincroniza automáticamente con Firestore).`,
+
+<!-- brechas-triage:${JSON.stringify(meta)} -->`,
       })
     }
   } catch (err) {
@@ -134,7 +201,16 @@ function construirHallazgoRss(item) {
             ? 'ThreatIntel'
             : 'RSS'
 
-  const etiquetas = ['triage']
+  const adicionales = Array.isArray(item.fuentesAdicionales) ? item.fuentesAdicionales : []
+  const cantidadFuentes = 1 + adicionales.length
+  const esOficial = item.categoria === 'oficial-ec'
+  const prioridad = calcularPrioridad({
+    entidadClave: item.entidadClave,
+    esOficial,
+    cantidadFuentes,
+  })
+
+  const etiquetas = ['triage', prioridad]
   if (item.etiquetaFuente) etiquetas.push(item.etiquetaFuente)
   if (item.nivelSugerido === 'reivindicado') etiquetas.push('reivindicado')
 
@@ -147,14 +223,30 @@ function construirHallazgoRss(item) {
     ? `- **Coincidencia en registro actual:** ${item.entidadesConocidas.join(', ')}\n`
     : ''
 
-  const adicionales = Array.isArray(item.fuentesAdicionales) ? item.fuentesAdicionales : []
   const bloqueCobertura = adicionales.length
     ? `\n### Cobertura adicional agrupada (${adicionales.length} fuentes)\n${adicionales
-        .map((a) => `- [${a.fuenteId}] ${a.title} (${a.dateIso ? a.dateIso.slice(0, 10) : 'sin-fecha'})${a.link ? `\n  ${a.link}` : ''}`)
+        .map(
+          (a) =>
+            `- [${a.fuenteId}] ${a.title} (${a.dateIso ? a.dateIso.slice(0, 10) : 'sin-fecha'})${a.link ? `\n  ${a.link}` : ''}`,
+        )
         .join('\n')}\n`
     : ''
 
   const urlsTodas = [item.link, ...adicionales.map((a) => a.link)].filter(Boolean)
+  const fuentesMeta = [
+    ...(item.link ? [{ titulo: item.title, url: item.link }] : []),
+    ...adicionales.filter((a) => a.link).slice(0, 5).map((a) => ({ titulo: a.title, url: a.link })),
+  ]
+  const meta = {
+    origen: item.fuenteId,
+    entidadClave: item.entidadClave || null,
+    victima: item.entidadesConocidas[0] || tituloLimpio.slice(0, 80),
+    titular: tituloLimpio,
+    fecha: fecha !== 'sin-fecha' ? fecha : new Date().toISOString().slice(0, 10),
+    prioridad,
+    nivelSugerido: item.nivelSugerido,
+    fuentes: fuentesMeta,
+  }
 
   return {
     clave: normalizar(`${tituloLimpio} ${fecha}`),
@@ -162,21 +254,30 @@ function construirHallazgoRss(item) {
     urlsTodas,
     fechaMs: item.dateIso ? Date.parse(item.dateIso) : null,
     entidadClave: item.entidadClave || null,
+    entidadNombre: item.entidadesConocidas[0] || item.entidadClave || null,
+    prioridad,
+    cantidadFuentes,
+    fuenteResumen: item.fuenteNombre,
     titulo: `[Triage · ${prefijo}] ${tituloLimpio.slice(0, 95)}`,
     etiquetas: [...new Set(etiquetas)],
     cuerpo: `## Señal detectada vía RSS abierto (${item.fuenteNombre})
 
 - **Titular / extracto:** ${item.title}
 - **Fecha:** ${fecha}
+- **Prioridad:** \`${prioridad}\`
 - **Nivel sugerido:** \`${item.nivelSugerido}\`
 - **Fuente principal:** ${item.link || 'Sin enlace'}
 ${bloqueRegistro}${bloqueAlertas}${bloqueCobertura}
+### Publicación rápida (1 clic)
+Aplica la etiqueta \`aprobar-confirmado\` o \`aprobar-reivindicado\` a este issue para que GitHub Actions genere automáticamente un **Pull Request borrador** con la migración SQL y el logo.
+
 ### Lista de verificación editorial (obligatoria antes de publicar)
 - [ ] Confirmar que la entidad afectada es ecuatoriana (alcance v1) y se trata de una brecha o sanción concreta (no artículo general ni filtración reciclada).
 - [ ] Contrastar con comunicado oficial de la entidad, resolución de la SPDP o prensa ecuatoriana independiente.
 - [ ] Clasificar como \`verificacion = 'confirmado'\` solo con fuente oficial o prensa contrastada; en caso contrario usar \`verificacion = 'reivindicado'\` con fecha de revisión (\`revisar\`).
 - [ ] Verificar que **no** se enlazan archivos filtrados, dumps ni portales \`.onion\`.
-- [ ] Añadir migración SQL en \`migrations/\` y redesplegar (Cloud Run sincroniza automáticamente con Firestore).`,
+
+<!-- brechas-triage:${JSON.stringify(meta)} -->`,
   }
 }
 
@@ -239,6 +340,9 @@ async function main() {
     ...(await vigilarFuentesRss(registro)),
   ]
 
+  // Priorizar siempre alta-prioridad primero para que el tope por ejecución no la desplace
+  candidatos.sort((a, b) => (a.prioridad === b.prioridad ? 0 : a.prioridad === 'alta-prioridad' ? -1 : 1))
+
   const GENERIC_URLS = new Set(['https://www.ransomware.live/countrymap/EC'])
   const vistosEjecucion = new Set()
   const entidadesEjecucion = new Set()
@@ -268,7 +372,7 @@ async function main() {
     vistosEjecucion.add(`t:${tituloNorm}`)
     if (item.entidadClave) entidadesEjecucion.add(item.entidadClave)
 
-    await crearIssue(item.titulo, item.cuerpo, item.etiquetas)
+    await crearIssue(item)
     nuevos++
     if (nuevos >= 5) break
   }

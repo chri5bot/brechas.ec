@@ -1,0 +1,29 @@
+name: Limpieza de triage inactivo
+
+on:
+  schedule:
+    # Lunes a las 06:00 UTC (01:00 hora de Ecuador)
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  limpiar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cerrar reivindicaciones de baja prioridad con >30 días sin confirmación
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/limpiar-triage.mjs --days=30
