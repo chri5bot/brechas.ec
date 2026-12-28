@@ -72,7 +72,37 @@ function tryStatic(req, res) {
   return true
 }
 
+const canonicalHost = (process.env.CANONICAL_HOST || 'brechas.ec').toLowerCase()
+
+function tryCanonicalRedirect(req, res) {
+  if (!process.env.K_SERVICE && !process.env.CANONICAL_HOST) return false
+  if (canonicalHost === 'off') return false
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, '')
+  if (
+    rawHost !== 'www.brechas.ec' &&
+    rawHost !== 'brechas-ec.cloud.run' &&
+    !rawHost.endsWith('.run.app')
+  ) {
+    return false
+  }
+  const rawUrl = String(req.url || '/')
+  const safePath = rawUrl.startsWith('/') ? rawUrl.replace(/^\/+/, '/') : '/'
+  const status = req.method === 'GET' || req.method === 'HEAD' ? 301 : 308
+  res.writeHead(status, {
+    ...securityHeaders,
+    Location: `https://${canonicalHost}${safePath}`,
+    'Cache-Control': 'public, max-age=3600',
+  })
+  res.end()
+  return true
+}
+
 const server = http.createServer((req, res) => {
+  if (tryCanonicalRedirect(req, res)) return
   if (tryStatic(req, res)) return
   ssrHandler(req, res, (err) => {
     if (err) {
