@@ -2,8 +2,8 @@
 import { trazosHuella } from '../data/iconos'
 
 // La misma huella que public/huella.svg, en línea para poder animar sus trazos: al pasar el
-// ratón, sus anillos se separan del núcleo (estilos en global.css). Si cambias el logo, cambia
-// los dos.
+// ratón, sus anillos se separan del núcleo (estilos en global.css). Colores de la bandera de
+// Ecuador (50 % amarillo, 25 % azul, 25 % rojo) en franjas horizontales.
 interface Props {
   width?: number
   height?: number
@@ -19,14 +19,34 @@ const { width = 62, height = 66, id } = Astro.props
   viewBox="0 0 72 76"
   aria-hidden="true"
   fill="none"
-  stroke="#c9201f"
+  stroke="url(#ec-bandera)"
   stroke-linecap="round"
   stroke-linejoin="round"
   stroke-width="3.6"
 >
+  {id && (
+    <defs>
+      <linearGradient
+        id="ec-bandera"
+        gradientUnits="userSpaceOnUse"
+        x1="0"
+        y1="4"
+        x2="0"
+        y2="72"
+        gradientTransform="rotate(-22 36 38)"
+      >
+        <stop offset="0%" stop-color="#f2b705" />
+        <stop offset="50%" stop-color="#f2b705" />
+        <stop offset="50%" stop-color="#0038a8" />
+        <stop offset="75%" stop-color="#0038a8" />
+        <stop offset="75%" stop-color="#ce1126" />
+        <stop offset="100%" stop-color="#ce1126" />
+      </linearGradient>
+    </defs>
+  )}
   <g {id} transform="rotate(22 36 38)">
-    {trazosHuella.map(({ d, amarillo }) => (
-      <path pathLength="1" class={amarillo ? 'amarillo' : undefined} {d} />
+    {trazosHuella.map(({ d }) => (
+      <path pathLength="1" {d} />
     ))}
   </g>
 </svg>
